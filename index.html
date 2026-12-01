@@ -14,6 +14,7 @@
 <title>여행예약</title>
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
 <style>
   :root{
     --bg:#FFF7EF;
@@ -88,7 +89,7 @@
   .search .clr{border:none;background:#F4EDE5;color:#8C8177;width:22px;height:22px;border-radius:50%;font-size:12px;display:none;place-items:center}
   .search.has .clr{display:grid}
 
-  .tabs{display:flex;gap:6px;overflow-x:auto;padding:11px 1px 3px;scrollbar-width:none}
+  .tabs{display:flex;gap:6px;overflow-x:auto;padding:8px 1px 3px;scrollbar-width:none}
   .tabs::-webkit-scrollbar{display:none}
   .tab{
     flex:none;display:inline-flex;align-items:center;gap:5px;border:1.5px solid var(--line);
@@ -101,6 +102,22 @@
   .tab.on{background:linear-gradient(160deg,#FF9588,#FF7A6C);border-color:transparent;color:#fff;box-shadow:0 6px 14px rgba(240,110,95,.24)}
   .tab.on .n{background:rgba(255,255,255,.26);color:#fff}
   .tab:active{transform:scale(.97)}
+
+  /* 진행상태 탭 (예정 / 완료 / 전체) */
+  .stabs{display:flex;gap:6px;padding:11px 1px 0}
+  .stab{
+    flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+    border:1.5px solid var(--line);background:rgba(255,255,255,.9);border-radius:12px;
+    padding:8px 8px;font-size:12.5px;font-weight:800;color:var(--ink2);letter-spacing:-.3px;
+    box-shadow:0 2px 6px rgba(176,136,104,.05);white-space:nowrap;
+  }
+  .stab .n{
+    font-size:10.5px;font-weight:800;color:#A79DAE;background:#F4EEE7;
+    border-radius:999px;padding:1px 5px;min-width:17px;text-align:center;
+  }
+  .stab.on{background:linear-gradient(160deg,#FF9588,#FF7A6C);border-color:transparent;color:#fff;box-shadow:0 6px 14px rgba(240,110,95,.24)}
+  .stab.on .n{background:rgba(255,255,255,.26);color:#fff}
+  .stab:active{transform:scale(.98)}
 
   .trips{display:flex;gap:6px;overflow-x:auto;padding:8px 1px 2px;scrollbar-width:none}
   .trips::-webkit-scrollbar{display:none}
@@ -352,7 +369,6 @@
   .toast.on{opacity:1;transform:translate(-50%,0)}
   .foot-note{text-align:center;font-size:10.5px;color:#C0B5AB;font-weight:600;padding:12px 10px 0;line-height:1.5}
 </style>
-<link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
 
@@ -374,6 +390,7 @@
       <input id="q" type="search" inputmode="search" autocomplete="off" placeholder="예약번호 · 항공사 · 호텔명 검색">
       <button class="clr" id="qClear" aria-label="검색어 지우기">✕</button>
     </div>
+    <div class="stabs" id="statusTabs"></div>
     <div class="tabs" id="catTabs"></div>
     <div class="trips" id="tripChips"></div>
     <div class="listbar">
@@ -455,6 +472,7 @@
       </select>
     </div>
   </div>
+  <p class="hint">날짜가 지나면 자동으로 <b>완료</b> 탭으로 넘어가요 · 상태를 '완료'로 바꿔도 됩니다</p>
 
   <div class="grid2">
     <div class="field">
@@ -721,7 +739,12 @@
     }
   ];
 
-  var state = { bookings: [], ui: { cat:'all', trip:'all', q:'', group:false } };
+  var STATUS_TABS = [
+    { k:'upcoming', n:'예정' },
+    { k:'done',     n:'완료' },
+    { k:'all',      n:'전체' }
+  ];
+  var state = { bookings: [], ui: { cat:'all', trip:'all', q:'', group:false, tab:'upcoming' } };
   var editId = null;
   var formCat = 'flight';
 
@@ -771,6 +794,59 @@
     return b.toDate||startOf(b);
   }
 
+  /* ---------- 진행 완료 판정 ----------
+     호텔=체크아웃, 비행기·기차·버스=도착, 관광지=종료(없으면 이용일)를
+     종료 지점으로 보고, 그 날짜·시간이 지나면 자동으로 완료 처리한다.
+     시간이 없으면 그 날짜가 지난 뒤(다음 날부터) 완료 — 당일은 예정으로 남긴다. */
+  function endPoint(b){
+    if(!b) return { date:'', time:'' };
+    if(b.cat === 'hotel'){
+      if(b.checkOutDate) return { date:b.checkOutDate, time:b.checkOutTime || '' };
+      if(b.checkInDate)  return { date:b.checkInDate,  time:b.checkInTime  || '' };
+    } else if(b.cat === 'spot'){
+      if(b.endDate)   return { date:b.endDate,   time:b.endTime   || '' };
+      if(b.startDate) return { date:b.startDate, time:b.startTime || '' };
+    } else {
+      if(b.toDate)   return { date:b.toDate,   time:b.toTime   || '' };
+      if(b.fromDate) return { date:b.fromDate, time:b.fromTime || '' };
+    }
+    return { date:b.date || '', time:'' };
+  }
+  function stampOf(b){
+    var ep = endPoint(b);
+    if(!ep.date) return '';
+    return ep.time ? ep.date + ' ' + ep.time : ep.date;
+  }
+  function isFinished(b, now){
+    if(!b) return false;
+    if(b.status === '완료' || b.status === '취소') return true;
+    var ep = endPoint(b);
+    if(!ep.date) return false;
+    var today = todayISO();
+    if(ep.date < today) return true;
+    if(ep.date > today) return false;
+    if(!ep.time) return false;
+    var hm = String(ep.time).split(':');
+    if(hm.length < 2) return false;
+    var end = parseISO(ep.date);
+    end.setHours(Number(hm[0]) || 0, Number(hm[1]) || 0, 0, 0);
+    return (now || new Date()).getTime() > end.getTime();
+  }
+  function statusMatch(b, tab){
+    if(tab === 'upcoming') return !isFinished(b);
+    if(tab === 'done') return isFinished(b);
+    return true;
+  }
+  function statusFiltered(tab){
+    var k = tab || state.ui.tab;
+    return state.bookings.filter(function(b){ return statusMatch(b, k); });
+  }
+  function statusCounts(){
+    var c = { upcoming:0, done:0, all:state.bookings.length };
+    state.bookings.forEach(function(b){ if(isFinished(b)) c.done++; else c.upcoming++; });
+    return c;
+  }
+
   function money(b){
     var n = Number(b.amount);
     if(b.amount==='' || b.amount==null || isNaN(n)) return '';
@@ -789,8 +865,8 @@
     var s = startOf(b), e = endOf(b) || s;
     if(b.status === '취소') return { t:'취소', c:'done' };
     if(!s) return null;
+    if(isFinished(b)) return { t:'여행완료', c:'done' };
     var t = todayISO();
-    if(b.status === '완료' || (e && t > e)) return { t:'완료', c:'done' };
     if(t >= s && t <= e) return { t:(s === e ? 'D-DAY' : '진행 중'), c:'now' };
     var n = Math.round((parseISO(s) - parseISO(t)) / 86400000);
     return { t:'D-'+n, c: n <= 7 ? 'soon' : 'future' };
@@ -869,6 +945,7 @@
             state.ui.cat = CATMAP[o.ui.cat] ? o.ui.cat : 'all';
             state.ui.trip = typeof o.ui.trip === 'string' ? o.ui.trip : 'all';
             state.ui.group = !!o.ui.group;
+            state.ui.tab = (o.ui.tab === 'done' || o.ui.tab === 'all') ? o.ui.tab : 'upcoming';
           }
           return;
         }
@@ -917,7 +994,7 @@
 
   function visibleBookings(){
     var q = state.ui.q.trim().toLowerCase();
-    return state.bookings.filter(function(b){
+    return statusFiltered().filter(function(b){
       if(state.ui.cat !== 'all' && b.cat !== state.ui.cat) return false;
       if(state.ui.trip !== 'all' && b.trip !== state.ui.trip) return false;
       if(q){
@@ -938,12 +1015,20 @@
     if(as !== bs) return ap ? (as < bs ? 1 : -1) : (as < bs ? -1 : 1);
     return 0;
   }
+  /* 완료 탭 — 최근에 끝난 것부터, 취소건은 뒤로 */
+  function cmpFinished(a,b){
+    var ac = a.status === '취소', bc = b.status === '취소';
+    if(ac !== bc) return ac ? 1 : -1;
+    var as = stampOf(a) || '0000-00-00', bs = stampOf(b) || '0000-00-00';
+    if(as !== bs) return as < bs ? 1 : -1;
+    return 0;
+  }
 
   /* ===================== 카드 ===================== */
   function cardHTML(b){
     var cat = CATMAP[b.cat];
     var dd = dday(b);
-    var isPast = (function(){ var e = endOf(b)||startOf(b); return e && e < todayISO(); })();
+    var isPast = isFinished(b) && state.ui.tab !== 'done';
     var l1 = '', l2 = '';
     if(b.cat === 'hotel'){
       var n = nights(b.checkInDate, b.checkOutDate);
@@ -999,15 +1084,23 @@
   function render(){
     var all = state.bookings;
     var trips = tripList();
+    var counts = statusCounts();
 
     // 상단 요약
-    $('subtitle').textContent = '예약 ' + all.length + '건 · 여행 ' + trips.length + '개';
+    $('subtitle').textContent = '예정 ' + counts.upcoming + '건 · 완료 ' + counts.done + '건 · 여행 ' + trips.length + '개';
 
-    // 카테고리 탭 (여행 필터 반영)
-    var tripFiltered = all.filter(function(b){ return state.ui.trip === 'all' || b.trip === state.ui.trip; });
-    var tabs = '<button class="tab'+(state.ui.cat==='all'?' on':'')+'" data-cat="all"><span class="n">'+tripFiltered.length+'</span>전체</button>';
+    // 진행상태 탭 (예정 / 완료 / 전체)
+    var stabs = '';
+    STATUS_TABS.forEach(function(t){
+      stabs += '<button class="stab'+(state.ui.tab===t.k?' on':'')+'" data-tab="'+t.k+'">'+t.n+'<span class="n">'+counts[t.k]+'</span></button>';
+    });
+    $('statusTabs').innerHTML = stabs;
+
+    // 카테고리 탭 (진행상태·여행 필터 반영)
+    var base = statusFiltered().filter(function(b){ return state.ui.trip === 'all' || b.trip === state.ui.trip; });
+    var tabs = '<button class="tab'+(state.ui.cat==='all'?' on':'')+'" data-cat="all"><span class="n">'+base.length+'</span>전체</button>';
     CATS.forEach(function(c){
-      var n = tripFiltered.filter(function(b){ return b.cat === c.k; }).length;
+      var n = base.filter(function(b){ return b.cat === c.k; }).length;
       tabs += '<button class="tab'+(state.ui.cat===c.k?' on':'')+'" data-cat="'+c.k+'"><span class="e">'+c.e+'</span>'+c.n+'<span class="n">'+n+'</span></button>';
     });
     $('catTabs').innerHTML = tabs;
@@ -1020,10 +1113,13 @@
     $('tripChips').innerHTML = chips;
 
     // 목록
-    var items = visibleBookings().slice().sort(cmpBookings);
+    var items = visibleBookings().slice();
+    items.sort(state.ui.tab === 'done' ? cmpFinished : cmpBookings);
     var html = '';
     if(!items.length){
-      html = '<div class="empty"><div class="e">🧳</div><b>조건에 맞는 예약이 없어요</b>'+
+      var etxt = state.ui.tab === 'done' ? '아직 완료된 여행이 없어요'
+        : state.ui.tab === 'upcoming' ? '예정된 여행이 없어요' : '조건에 맞는 예약이 없어요';
+      html = '<div class="empty"><div class="e">🧳</div><b>'+etxt+'</b>'+
              '<p>'+(state.ui.q ? '다른 검색어로 찾아보거나 새 예약을 추가해 보세요' : '새 예약을 추가해 보세요')+'</p>'+
              '<button data-add>+ 예약 추가</button></div>';
     }
@@ -1041,9 +1137,7 @@
     }
     $('list').innerHTML = html;
 
-    var upcoming = items.filter(function(b){ var e=endOf(b)||startOf(b); return e && e >= todayISO(); }).length;
-    $('countLabel').innerHTML = '<b>'+items.length+'</b>건' + (items.length !== all.length ? ' 표시' : '') +
-      (upcoming && upcoming !== items.length ? ' · 다가오는 '+upcoming+'건' : '');
+    $('countLabel').innerHTML = '<b>'+items.length+'</b>건' + (items.length !== all.length ? ' · 전체 '+all.length+'건' : '');
 
     $('groupLabel').textContent = state.ui.group ? '일정순 보기' : '여행별 보기';
     $('btnGroup').classList.toggle('on', state.ui.group);
@@ -1295,6 +1389,7 @@
   function saveForm(){
     var r = gatherForm();
     if(!r) return;
+    var wasEdit = !!editId;
     var idx = -1;
     for(var i=0;i<state.bookings.length;i++){ if(state.bookings[i].id === r.id){ idx = i; break; } }
     if(idx >= 0){
@@ -1305,7 +1400,8 @@
       state.bookings.push(r);
     }
     save(); render(); closeSheets();
-    toast(editId ? '예약을 수정했어요' : '예약을 추가했어요');
+    toast((wasEdit ? '예약을 수정했어요' : '예약을 추가했어요') +
+      (state.ui.tab === 'upcoming' && isFinished(r) ? ' · 완료 탭으로 옮겼어요' : ''));
   }
 
   function removeBooking(b){
@@ -1382,7 +1478,7 @@
   function resetSeed(){
     if(!confirm('처음 넣은 기본 예약 10건으로 되돌릴까요?\n직접 추가·수정한 예약은 사라져요.')) return;
     state.bookings = JSON.parse(JSON.stringify(SEED));
-    state.ui = { cat:'all', trip:'all', q:'', group:false };
+    state.ui = { cat:'all', trip:'all', q:'', group:false, tab:'upcoming' };
     $('q').value = '';
     save(); render(); closeSheets();
     toast('기본 예약으로 되돌렸어요');
@@ -1418,6 +1514,12 @@
     if(copy){ copyText(copy.getAttribute('data-copy')); }
   });
 
+  $('statusTabs').addEventListener('click', function(e){
+    var b = e.target.closest('[data-tab]');
+    if(!b) return;
+    state.ui.tab = b.getAttribute('data-tab');
+    save(); render();
+  });
   $('catTabs').addEventListener('click', function(e){
     var b = e.target.closest('[data-cat]');
     if(!b) return;
