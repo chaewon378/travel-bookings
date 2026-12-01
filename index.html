@@ -1560,6 +1560,11 @@
   });
   document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && openSheetId) closeSheets(); });
 
+  // 앱을 다시 열었을 때 종료된 일정을 완료 탭으로 옮겨 준다
+  document.addEventListener('visibilitychange', function(){
+    if(!document.hidden) render();
+  });
+
   Array.prototype.forEach.call(document.querySelectorAll('#catPick .catbtn'), function(btn){
     btn.onclick = function(){ setFormCat(btn.getAttribute('data-cat')); };
   });
